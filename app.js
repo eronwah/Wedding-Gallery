@@ -1,6 +1,10 @@
 /* =========================================================
    Aaron & Ram — Wedding Gallery (frontend)
    Vanilla JS · no dependencies · mobile-first
+   Features:
+   - Single-post swipeable carousels (2–10 photos in 1 post from Gallery)
+   - 1-photo instant capture from Camera
+   - Mobile-data resilient IndexedDB background upload queue (1280px @ 0.72 JPEG)
    ========================================================= */
 (function () {
   'use strict';
@@ -8,7 +12,7 @@
   /* ============================== CONFIG ============================== */
   const CONFIG = {
     // 1) Paste your Apps Script Web App URL (ends with /exec) here.
-    //    Leave empty to run in DEMO mode with a local mock backend.
+    //    Leave empty (or append ?mock=1) to run in DEMO mode with a local mock backend.
     API_URL: 'https://script.google.com/macros/s/AKfycbwTeVyBQLwp37zSc5o48zflcMgNrKJfJYZGQeZRQOPWzXIDWXkAxvDVyiOuTiIAlAAz/exec',
 
     COUPLE: 'Aaron & Ram',
@@ -16,10 +20,10 @@
 
     PAGE_SIZE: 10,            // posts per page ("Load More Memories")
     POLL_MS: 20000,           // live sync interval
-    MAX_BATCH: 10,            // max photos per multi-select upload
-    MAX_WIDTH: 1600,          // client-side resize (px)
-    MAX_HEIGHT: 2400,         // safety cap for very tall panoramas
-    JPEG_QUALITY: 0.8,
+    MAX_BATCH: 10,            // max photos in 1 single carousel post (Gallery)
+    MAX_WIDTH: 1280,          // mobile-data friendly resize (~120-160 KB per photo)
+    MAX_HEIGHT: 1600,         // safety cap for vertical portraits
+    JPEG_QUALITY: 0.72,       // crisp on phone screens, ~3x smaller on 3G/LTE
     PREVIEW_COMMENTS: 2,      // comments shown before "View all"
     ADMIN_TAPS: 5,            // taps on the title to open admin login
     ADMIN_TAP_WINDOW: 2000    // ...within this many ms
@@ -66,7 +70,9 @@
   const ICONS = {
     heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
     burst: '<svg class="burst" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.6A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 7.5 2.9c0 6-7.5 10.6-7.5 10.6z"/></svg>',
-    comment: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4A8 8 0 1 1 20 12z"/></svg>'
+    comment: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4A8 8 0 1 1 20 12z"/></svg>',
+    chevLeft: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
+    chevRight: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'
   };
   function icon(name) {
     const t = document.createElement('template');
@@ -129,6 +135,7 @@
   const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
   const cleanText = (s, max) => String(s || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/[ \t]+/g, ' ').trim().slice(0, max);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const genClientId = () => 'P' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
   function normalizeTable(raw) {
     if (raw == null) return '';
@@ -145,6 +152,22 @@
     return /^(https:\/\/|data:image\/|blob:)/i.test(u) ? u : '';
   }
   const thumbUrl = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w1600';
+
+  function normalizePostMedia(p) {
+    let urls = Array.isArray(p.urls) && p.urls.length ? p.urls.slice() : [];
+    if (!urls.length && p.url) {
+      urls = String(p.url).split(/[\r\n|]+/).map(s => s.trim()).filter(Boolean);
+    }
+    let fileIds = Array.isArray(p.fileIds) && p.fileIds.length ? p.fileIds.slice() : [];
+    if (!fileIds.length && p.fileId) {
+      fileIds = String(p.fileId).split(/[\r\n|]+/).map(s => s.trim()).filter(Boolean);
+    }
+    p.urls = urls;
+    p.fileIds = fileIds;
+    p.url = urls[0] || '';
+    p.fileId = fileIds[0] || '';
+    return p;
+  }
 
   const AVATAR_COLORS = ['#A68A64', '#6F4E37', '#8C6E54', '#B89B78', '#5E4130', '#9A7B5B'];
   function avatar(name, cls) {
@@ -328,7 +351,7 @@
         // text/plain = "simple request" → no CORS preflight (Apps Script can't answer OPTIONS)
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(Object.assign({ action }, body || {}))
-      }, timeout || 25000);
+      }, timeout || 35000);
     }
   };
 
@@ -344,8 +367,8 @@
       if (j.data && j.data.serverTime) state.skew = j.data.serverTime - Date.now();
       return j.data;
     } catch (e) {
-      if (e.name === 'AbortError') throw new Error('Connection timed out — please try again');
-      if (e instanceof TypeError) throw new Error(navigator.onLine === false ? "You're offline" : 'Network error — please try again');
+      if (e.name === 'AbortError') throw new Error('Slow mobile connection — retrying…');
+      if (e instanceof TypeError) throw new Error(navigator.onLine === false ? "You're offline" : 'Weak connection — retrying…');
       throw e;
     } finally {
       clearTimeout(timer);
@@ -377,7 +400,6 @@
     table: '',
     likeQueue: new Map(),
     likeBusy: new Map(),
-    uploading: false,
     syncing: false,
     pollTimer: 0
   };
@@ -385,47 +407,151 @@
   const filterUploader = () => (state.filter.type === 'all' ? '' : state.filter.uploader);
   const matchesFilter = p => state.filter.type === 'all' || norm(p.name) === norm(state.filter.uploader);
 
-  /* ============================== FEED RENDERING ============================== */
-  function renderPost(p) {
-    const entry = { data: p, expanded: false, refs: {} };
-    const r = entry.refs;
-
-    const img = h('img', { alt: 'Photo shared by ' + p.name, loading: 'lazy', decoding: 'async', draggable: 'false' });
-    const burst = icon('burst');
-    const media = h('div', { class: 'post-media' }, img, burst);
+  /* ============================== SWIPEABLE CAROUSEL & FEED RENDERING ============================== */
+  function buildSlideImg(src, fileId, alt, idx, onFirstRatio) {
+    const img = h('img', {
+      alt,
+      loading: idx === 0 ? 'eager' : 'lazy',
+      decoding: 'async',
+      draggable: 'false'
+    });
     img.addEventListener('load', () => {
-      if (img.naturalWidth && img.naturalHeight) {
-        const ratio = Math.min(1.91, Math.max(0.8, img.naturalWidth / img.naturalHeight));
-        media.style.aspectRatio = String(ratio);
+      if (idx === 0 && img.naturalWidth && img.naturalHeight && onFirstRatio) {
+        const ratio = Math.min(1.6, Math.max(0.8, img.naturalWidth / img.naturalHeight));
+        onFirstRatio(ratio);
       }
       img.classList.add('loaded');
-      media.classList.add('loaded');
     });
     img.addEventListener('error', () => {
-      if (!img.dataset.fallback && p.fileId) {
+      if (!img.dataset.fallback && fileId) {
         img.dataset.fallback = '1';
-        img.src = thumbUrl(p.fileId);
-      } else if (!media.querySelector('.media-error')) {
-        media.classList.add('loaded');
-        media.append(h('div', { class: 'media-error', text: 'Photo unavailable' }));
+        img.src = thumbUrl(fileId);
+      } else {
+        img.classList.add('loaded');
       }
     });
-    img.src = safeUrl(p.url);
+    img.src = safeUrl(src);
+    return img;
+  }
+
+  function buildMediaContainer(p, onDoubleTap) {
+    normalizePostMedia(p);
+    const urls = p.urls.length ? p.urls : [p.url];
+    const fileIds = p.fileIds || [];
+    const total = urls.length;
+    const burst = icon('burst');
+    const media = h('div', { class: 'post-media' });
+
+    const setRatio = ratio => {
+      media.style.aspectRatio = String(ratio);
+      media.classList.add('loaded');
+    };
+
+    if (total <= 1) {
+      const img = buildSlideImg(urls[0], fileIds[0], 'Photo shared by ' + p.name, 0, setRatio);
+      media.append(img, burst);
+    } else {
+      const track = h('div', { class: 'carousel-track', tabindex: '0', 'aria-label': 'Swipe through ' + total + ' photos' });
+      const slides = urls.map((u, i) => {
+        const img = buildSlideImg(u, fileIds[i], 'Photo ' + (i + 1) + ' of ' + total + ' shared by ' + p.name, i, setRatio);
+        return h('div', { class: 'carousel-slide', 'data-idx': String(i) }, img);
+      });
+      track.append(...slides);
+
+      const badge = h('span', { class: 'carousel-badge', text: '1 / ' + total });
+      const dots = urls.map((_, i) => h('button', {
+        class: 'carousel-dot' + (i === 0 ? ' is-active' : ''),
+        type: 'button',
+        'aria-label': 'Go to photo ' + (i + 1),
+        onclick: e => {
+          e.stopPropagation();
+          goToSlide(i);
+        }
+      }));
+      const dotsWrap = h('div', { class: 'carousel-dots' }, dots);
+
+      const prevBtn = h('button', {
+        class: 'carousel-nav prev',
+        type: 'button',
+        'aria-label': 'Previous photo',
+        hidden: true,
+        onclick: e => { e.stopPropagation(); goToSlide(curIdx - 1); }
+      }, icon('chevLeft'));
+
+      const nextBtn = h('button', {
+        class: 'carousel-nav next',
+        type: 'button',
+        'aria-label': 'Next photo',
+        onclick: e => { e.stopPropagation(); goToSlide(curIdx + 1); }
+      }, icon('chevRight'));
+
+      let curIdx = 0;
+      function updateIndicators(idx) {
+        curIdx = Math.max(0, Math.min(total - 1, idx));
+        badge.textContent = (curIdx + 1) + ' / ' + total;
+        dots.forEach((d, i) => d.classList.toggle('is-active', i === curIdx));
+        prevBtn.hidden = curIdx === 0;
+        nextBtn.hidden = curIdx === total - 1;
+      }
+
+      function goToSlide(idx) {
+        const target = Math.max(0, Math.min(total - 1, idx));
+        const w = track.clientWidth || 1;
+        track.scrollTo({ left: target * w, behavior: 'smooth' });
+        updateIndicators(target);
+      }
+
+      let scrollRaf = 0;
+      track.addEventListener('scroll', () => {
+        if (scrollRaf) return;
+        scrollRaf = requestAnimationFrame(() => {
+          scrollRaf = 0;
+          const w = track.clientWidth || 1;
+          const idx = Math.round(track.scrollLeft / w);
+          if (idx !== curIdx) updateIndicators(idx);
+        });
+      }, { passive: true });
+
+      media.append(track, badge, dotsWrap, prevBtn, nextBtn, burst);
+    }
 
     // Double-tap to heart
     let lastTap = 0;
-    media.addEventListener('click', () => {
+    media.addEventListener('click', e => {
+      if (e.target.closest('.carousel-nav') || e.target.closest('.carousel-dot')) return;
       const now = Date.now();
       if (now - lastTap < 320) {
         lastTap = 0;
         burst.classList.remove('go');
         void burst.getBoundingClientRect();
         burst.classList.add('go');
-        if (!liked.has(p.id)) toggleLike(entry);
+        onDoubleTap();
       } else {
         lastTap = now;
       }
     });
+
+    return media;
+  }
+
+  function renderPost(p) {
+    normalizePostMedia(p);
+    const entry = { data: p, expanded: false, refs: {} };
+    const r = entry.refs;
+
+    r.uploadBar = h('div', { class: 'post-upload-bar', hidden: !p._uploading });
+    r.uploadText = h('span', { class: 'post-upload-status' });
+    r.uploadRetry = h('button', { class: 'btn btn-outline btn-xs', type: 'button', text: 'Retry Now', hidden: true });
+    r.uploadFill = h('span', { class: 'post-upload-fill' });
+    r.uploadBar.append(
+      h('div', { class: 'post-upload-row' }, r.uploadText, r.uploadRetry),
+      h('div', { class: 'post-upload-track' }, r.uploadFill)
+    );
+
+    const media = buildMediaContainer(p, () => {
+      if (!p._uploading && !liked.has(p.id)) toggleLike(entry);
+    });
+    r.media = media;
 
     r.time = h('time', { class: 'post-time', datetime: new Date(p.ts).toISOString(), text: relTime(p.ts) });
     const head = h('header', { class: 'post-head' },
@@ -435,7 +561,7 @@
 
     r.likeCount = h('span', { class: 'count' });
     r.likeBtn = h('button', { class: 'act like', type: 'button' }, icon('heart'), r.likeCount);
-    r.likeBtn.addEventListener('click', () => toggleLike(entry));
+    r.likeBtn.addEventListener('click', () => { if (!entry.data._uploading) toggleLike(entry); });
 
     r.commentCount = h('span', { class: 'count' });
     const commentBtn = h('button', { class: 'act', type: 'button', 'aria-label': 'Comment' }, icon('comment'), r.commentCount);
@@ -456,11 +582,34 @@
     const form = h('form', { class: 'comment-form', novalidate: true }, r.input, r.send);
     form.addEventListener('submit', e => { e.preventDefault(); submitComment(entry); });
 
-    entry.el = h('article', { class: 'post', 'data-id': p.id }, head, media, actions, caption, r.comments, form);
+    entry.el = h('article', { class: 'post', 'data-id': p.id }, r.uploadBar, head, media, actions, caption, r.comments, form);
     updateLikeUI(entry);
     updateAdminUI(entry);
     renderComments(entry);
     return entry;
+  }
+
+  function updateUploadBarUI(entry, { uploading, label, pct, error, onRetry }) {
+    const r = entry.refs;
+    if (!r || !r.uploadBar) return;
+    if (!uploading) {
+      r.uploadBar.hidden = true;
+      entry.data._uploading = false;
+      return;
+    }
+    entry.data._uploading = true;
+    r.uploadBar.hidden = false;
+    r.uploadBar.classList.toggle('is-error', !!error);
+    r.uploadText.replaceChildren();
+    if (!error) r.uploadText.append(h('span', { class: 'spinner' }));
+    r.uploadText.append(label || 'Sharing memory…');
+    r.uploadFill.style.width = Math.max(6, Math.min(100, Math.round(pct || 10))) + '%';
+    if (error && onRetry) {
+      r.uploadRetry.hidden = false;
+      r.uploadRetry.onclick = onRetry;
+    } else {
+      r.uploadRetry.hidden = true;
+    }
   }
 
   function updateLikeUI(entry) {
@@ -506,6 +655,7 @@
   }
 
   function addPost(p, where, isNew) {
+    normalizePostMedia(p);
     if (state.posts.has(p.id)) return state.posts.get(p.id);
     p.comments = p.comments || [];
     const entry = renderPost(p);
@@ -588,7 +738,7 @@
     setBusy(el.loadMore, true, 'Loading…');
     try {
       const q = { limit: CONFIG.PAGE_SIZE, uploader: filterUploader() || undefined };
-      const lastId = state.order[state.order.length - 1];
+      const lastId = state.order.filter(id => !state.posts.get(id)?.data?._uploading).pop();
       if (!reset && lastId) {
         const last = state.posts.get(lastId).data;
         q.before = last.ts;
@@ -600,6 +750,8 @@
         el.posts.replaceChildren();
         state.cSince = (data.serverTime || Date.now()) - 60000;
         state.newestTs = data.posts.length ? 0 : (data.serverTime || Date.now()) - 60000;
+        // Re-insert any in-progress queued upload cards at the top
+        UploadQueue.renderActiveCards();
       }
       data.posts.forEach(p => addPost(p, 'append'));
       state.hasMore = !!data.hasMore;
@@ -609,6 +761,7 @@
       if (gen !== state.gen) return;
       if (reset) {
         el.posts.replaceChildren();
+        UploadQueue.renderActiveCards();
         renderStatus(err.message);
       } else {
         toast(err.message, 'error');
@@ -645,7 +798,7 @@
         uploader: filterUploader() || undefined
       });
       if (gen !== state.gen) return;
-      state.cSince = data.serverTime - 60000; // overlap window; comments are de-duplicated by id
+      state.cSince = data.serverTime - 60000;
 
       // Likes
       for (const id of Object.keys(data.likes || {})) {
@@ -660,6 +813,7 @@
       const hidden = new Set(data.hiddenPosts || []);
       if (state.admin) {
         state.posts.forEach((entry, id) => {
+          if (entry.data._uploading) return;
           const st = hidden.has(id) ? 'Hidden' : 'Active';
           if (entry.data.status !== st) { entry.data.status = st; updateAdminUI(entry); }
         });
@@ -728,7 +882,6 @@
     const on = !liked.has(id);
     const delta = on ? 1 : -1;
 
-    // Optimistic update
     if (on) liked.add(id); else liked.delete(id);
     saveLikes();
     entry.data.likes = Math.max(0, entry.data.likes + delta);
@@ -739,7 +892,6 @@
       entry.refs.likeBtn.classList.add('pop');
     }
 
-    // Serialize requests per post so rapid taps stay consistent
     state.likeBusy.set(id, (state.likeBusy.get(id) || 0) + 1);
     const prev = state.likeQueue.get(id) || Promise.resolve();
     const next = prev.then(async () => {
@@ -750,7 +902,6 @@
           updateLikeUI(entry);
         }
       } catch (err) {
-        // Revert
         if (on) liked.delete(id); else liked.add(id);
         saveLikes();
         entry.data.likes = Math.max(0, entry.data.likes - delta);
@@ -766,6 +917,7 @@
 
   /* ============================== COMMENTS ============================== */
   async function submitComment(entry) {
+    if (entry.data._uploading) { toast('Wait a moment for the photo upload to finish'); return; }
     const text = cleanText(entry.refs.input.value, 500);
     if (!text) { entry.refs.input.focus(); return; }
     const name = await Identity.require();
@@ -792,7 +944,7 @@
     }
   }
 
-  /* ============================== IMAGE COMPRESSION ============================== */
+  /* ============================== IMAGE COMPRESSION (Mobile Data Optimized) ============================== */
   function loadImage(src) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -812,8 +964,8 @@
   }
 
   /**
-   * Resize to ≤ MAX_WIDTH (and ≤ MAX_HEIGHT), re-encode as JPEG @ 0.8.
-   * Uses createImageBitmap with EXIF orientation when available (fixes sideways iPhone photos).
+   * Resize to ≤ 1280px width / ≤ 1600px height and encode as JPEG @ 0.72 (~120-160 KB).
+   * Fast on 3G/LTE mobile data while remaining razor-sharp on phone screens.
    */
   async function compressImage(file) {
     let source, w, h0, cleanup = () => {};
@@ -840,157 +992,455 @@
       const canvas = document.createElement('canvas');
       canvas.width = cw; canvas.height = ch;
       const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#FFFFFF'; // flatten transparent PNGs
+      ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, cw, ch);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(source, 0, 0, cw, ch);
       const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', CONFIG.JPEG_QUALITY));
       const dataUrl = blob ? await blobToDataURL(blob) : canvas.toDataURL('image/jpeg', CONFIG.JPEG_QUALITY);
-      canvas.width = canvas.height = 0; // free memory on iOS
-      return { dataUrl, size: blob ? blob.size : dataUrl.length * 0.75, width: cw, height: ch };
+      canvas.width = canvas.height = 0;
+      return { dataUrl, size: blob ? blob.size : Math.round(dataUrl.length * 0.75), width: cw, height: ch };
     } finally {
       cleanup();
     }
   }
 
-  /* ============================== CAPTURE / UPLOAD ============================== */
+  /* ============================== PERSISTENT BACKGROUND UPLOAD QUEUE (IndexedDB) ============================== */
+  const UploadQueue = (() => {
+    const DB_NAME = 'wg_upload_queue_v2';
+    const STORE = 'jobs';
+    const jobs = new Map(); // jobId -> job
+    let running = false;
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) return reject(new Error('no idb'));
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function dbPut(job) {
+      try {
+        const db = await openDB();
+        await new Promise((res, rej) => {
+          const tx = db.transaction(STORE, 'readwrite');
+          tx.objectStore(STORE).put(job);
+          tx.oncomplete = () => { db.close(); res(); };
+          tx.onerror = () => { db.close(); rej(tx.error); };
+        });
+      } catch (e) { /* memory map still holds job */ }
+    }
+
+    async function dbDelete(id) {
+      try {
+        const db = await openDB();
+        await new Promise((res, rej) => {
+          const tx = db.transaction(STORE, 'readwrite');
+          tx.objectStore(STORE).delete(id);
+          tx.oncomplete = () => { db.close(); res(); };
+          tx.onerror = () => { db.close(); rej(tx.error); };
+        });
+      } catch (e) { /* noop */ }
+    }
+
+    async function dbLoadAll() {
+      try {
+        const db = await openDB();
+        return await new Promise((res, rej) => {
+          const tx = db.transaction(STORE, 'readonly');
+          const r = tx.objectStore(STORE).getAll();
+          r.onsuccess = () => { db.close(); res(r.result || []); };
+          r.onerror = () => { db.close(); rej(r.error); };
+        });
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function jobToOptimisticPost(job) {
+      const urls = job.items.map(it => it.url || it.dataUrl);
+      const fileIds = job.items.map(it => it.fileId || '');
+      return {
+        id: job.id,
+        ts: job.ts,
+        name: job.name,
+        table: job.table,
+        caption: job.caption,
+        url: urls[0] || '',
+        fileId: fileIds[0] || '',
+        urls,
+        fileIds,
+        likes: 0,
+        status: 'Active',
+        comments: [],
+        _uploading: true
+      };
+    }
+
+    function ensureCardInFeed(job) {
+      if (!matchesFilter(job)) return null;
+      let entry = state.posts.get(job.id);
+      if (!entry) {
+        entry = addPost(jobToOptimisticPost(job), 'prepend', true);
+        renderStatus();
+      }
+      return entry;
+    }
+
+    function renderActiveCards() {
+      Array.from(jobs.values())
+        .sort((a, b) => a.ts - b.ts)
+        .forEach(job => {
+          const entry = ensureCardInFeed(job);
+          if (entry) refreshJobCard(job);
+        });
+    }
+
+    function refreshJobCard(job, errText) {
+      const entry = state.posts.get(job.id);
+      if (!entry) return;
+      const total = job.items.length;
+      const done = job.items.filter(it => it.url).length;
+      if (errText) {
+        updateUploadBarUI(entry, {
+          uploading: true,
+          error: true,
+          pct: Math.max(10, Math.round((done / total) * 100)),
+          label: errText,
+          onRetry: () => {
+            job.paused = false;
+            refreshJobCard(job);
+            processQueue();
+          }
+        });
+      } else {
+        const label = total > 1
+          ? 'Sharing memory (' + Math.min(total, done + 1) + ' of ' + total + ' photos)…'
+          : 'Sharing your photo…';
+        const pct = Math.round(((done + 0.35) / (total + 0.3)) * 100);
+        updateUploadBarUI(entry, { uploading: true, error: false, pct, label });
+      }
+    }
+
+    async function enqueue({ name, table, caption, files }) {
+      const id = genClientId();
+      const ts = Date.now() + state.skew;
+
+      // Compress images up-front (fast on local CPU, ~100ms per photo)
+      const items = [];
+      for (const f of files) {
+        const c = await compressImage(f);
+        items.push({
+          dataUrl: c.dataUrl,
+          size: c.size,
+          fileId: '',
+          url: ''
+        });
+      }
+
+      const job = { id, ts, name, table, caption, items, retries: 0, paused: false };
+      jobs.set(id, job);
+      await dbPut(job);
+
+      ensureCardInFeed(job);
+      refreshJobCard(job);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      processQueue();
+      return job;
+    }
+
+    async function uploadSingleJob(job) {
+      const total = job.items.length;
+
+      // Upload each photo one at a time so mobile data never chokes on a huge payload
+      for (let i = 0; i < total; i++) {
+        const it = job.items[i];
+        if (it.url) continue; // Already uploaded in a previous attempt!
+        refreshJobCard(job);
+
+        const b64 = it.dataUrl.slice(it.dataUrl.indexOf(',') + 1);
+
+        // If it's a 1-photo post, we can upload & create the post in 1 request, OR use uploadMedia + createPost.
+        // Using uploadMedia + createPost for all posts (with automatic fallback to legacy 'upload' if backend wasn't updated yet).
+        try {
+          const mediaRes = await Api.post('uploadMedia', {
+            name: job.name,
+            table: job.table,
+            caption: job.caption,
+            index: i + 1,
+            total,
+            mime: 'image/jpeg',
+            image: b64
+          }, 90000);
+          it.fileId = mediaRes.fileId || '';
+          it.url = mediaRes.url || '';
+          await dbPut(job);
+        } catch (err) {
+          // Graceful fallback if the live Apps Script deployment is still on v1 (before 'uploadMedia' was deployed)
+          if (/Unknown action/i.test(err.message || '')) {
+            const legacyPost = await Api.post('upload', {
+              clientId: job.id,
+              name: job.name,
+              table: job.table,
+              caption: job.caption,
+              mime: 'image/jpeg',
+              image: b64,
+              images: job.items.map(x => x.dataUrl.slice(x.dataUrl.indexOf(',') + 1))
+            }, 120000);
+            await finalizeJobSuccess(job, legacyPost);
+            return;
+          }
+          throw err;
+        }
+      }
+
+      // All photos are in Google Drive! Now finalize the single post row in Google Sheets.
+      const finalPost = await Api.post('createPost', {
+        clientId: job.id,
+        name: job.name,
+        table: job.table,
+        caption: job.caption,
+        media: job.items.map(it => ({ fileId: it.fileId, url: it.url }))
+      }, 45000);
+
+      await finalizeJobSuccess(job, finalPost);
+    }
+
+    async function finalizeJobSuccess(job, serverPost) {
+      jobs.delete(job.id);
+      await dbDelete(job.id);
+
+      normalizePostMedia(serverPost);
+      state.newestTs = Math.max(state.newestTs, serverPost.ts || job.ts);
+
+      const entry = state.posts.get(job.id);
+      if (entry) {
+        entry.data._uploading = false;
+        entry.data.ts = serverPost.ts || entry.data.ts;
+        // Keep local dataUrls in the live DOM session so images don't flicker, while storing canonical URLs
+        if (serverPost.id && serverPost.id !== job.id) {
+          state.posts.delete(job.id);
+          entry.data.id = serverPost.id;
+          entry.el.setAttribute('data-id', serverPost.id);
+          state.posts.set(serverPost.id, entry);
+          const idx = state.order.indexOf(job.id);
+          if (idx >= 0) state.order[idx] = serverPost.id;
+        }
+        updateUploadBarUI(entry, { uploading: false });
+      } else if (matchesFilter(serverPost)) {
+        addPost(serverPost, 'prepend', true);
+        renderStatus();
+      }
+      toast(job.items.length > 1 ? 'Shared post with ' + job.items.length + ' photos 💛' : 'Memory shared 💛');
+    }
+
+    async function processQueue() {
+      if (running) return;
+      running = true;
+      try {
+        while (true) {
+          const next = Array.from(jobs.values()).find(j => !j.paused);
+          if (!next) break;
+          try {
+            await uploadSingleJob(next);
+          } catch (err) {
+            next.retries = (next.retries || 0) + 1;
+            if (next.retries <= 3 && navigator.onLine !== false) {
+              const waitMs = 1500 * Math.pow(2, next.retries - 1);
+              refreshJobCard(next, 'Weak signal — auto-retrying (' + next.retries + '/3)…');
+              await sleep(waitMs);
+            } else {
+              next.paused = true;
+              refreshJobCard(
+                next,
+                navigator.onLine === false
+                  ? 'Waiting for signal — will auto-resume'
+                  : 'Slow connection — tap Retry to resume'
+              );
+            }
+          }
+        }
+      } finally {
+        running = false;
+      }
+    }
+
+    async function restoreFromDisk() {
+      const saved = await dbLoadAll();
+      saved.sort((a, b) => a.ts - b.ts);
+      for (const job of saved) {
+        job.paused = false;
+        jobs.set(job.id, job);
+      }
+      if (saved.length) {
+        renderActiveCards();
+        processQueue();
+      }
+    }
+
+    function resumeAll() {
+      let hasPaused = false;
+      jobs.forEach(j => {
+        if (j.paused) {
+          j.paused = false;
+          j.retries = 0;
+          hasPaused = true;
+          refreshJobCard(j);
+        }
+      });
+      if (hasPaused || jobs.size) processQueue();
+    }
+
+    return {
+      enqueue,
+      restoreFromDisk,
+      renderActiveCards,
+      resumeAll,
+      hasActive: () => jobs.size > 0
+    };
+  })();
+
+  /* ============================== CAPTURE / UPLOAD FLOW ============================== */
+  let addMoreInput = null;
+
   async function startCapture(kind) {
-    if (state.uploading) { toast('Hang on — still sharing your last photos'); return; }
     const name = await Identity.require();
     if (!name) return;
     (kind === 'camera' ? el.cameraInput : el.galleryInput).click();
   }
 
-  function onFilesChosen(input) {
+  function onFilesChosen(input, sourceKind) {
     let files = Array.from(input.files || []);
     input.value = '';
     files = files.filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name));
     if (!files.length) { toast('Please choose a photo', 'error'); return; }
-    if (files.length > CONFIG.MAX_BATCH) {
-      toast('Up to ' + CONFIG.MAX_BATCH + ' photos at a time — we picked the first ' + CONFIG.MAX_BATCH);
-      files = files.slice(0, CONFIG.MAX_BATCH);
+
+    // Camera button always does 1 photo per capture; Gallery allows 1..10 photos in 1 single post
+    const maxAllowed = sourceKind === 'camera' ? 1 : CONFIG.MAX_BATCH;
+    if (files.length > maxAllowed) {
+      toast('Up to ' + maxAllowed + ' photos in one post — we picked the first ' + maxAllowed);
+      files = files.slice(0, maxAllowed);
     }
-    openUploadModal(files);
+    openUploadModal(files, sourceKind);
   }
 
-  function openUploadModal(files) {
-    const n = files.length;
-    const urls = files.map(f => URL.createObjectURL(f));
-    const items = files.map((file, i) => {
-      const stateEl = h('span', { class: 'state', hidden: true });
-      const thumb = h('div', { class: 'thumb' }, h('img', { src: urls[i], alt: 'Selected photo ' + (i + 1) }), stateEl);
-      return { file, thumb, stateEl, status: 'todo', error: '' };
-    });
+  function openUploadModal(initialFiles, sourceKind) {
+    const allowMultiple = sourceKind !== 'camera';
+    let selected = initialFiles.map(file => ({ file, url: URL.createObjectURL(file) }));
 
+    const titleEl = h('h2');
+    const subEl = h('p', { class: 'sub' });
+    const grid = h('div', { class: 'preview-grid' });
     const caption = h('textarea', { class: 'field', rows: '2', maxlength: '300', placeholder: 'Add a caption (optional)', 'aria-label': 'Caption' });
     const counter = h('p', { class: 'field-hint', text: '0/300' });
     caption.addEventListener('input', () => { counter.textContent = caption.value.length + '/300'; });
 
-    const bar = h('span');
-    const progress = h('div', { class: 'progress', hidden: true, role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, bar);
-    const label = h('p', { class: 'progress-label', hidden: true });
     const cancelBtn = h('button', { class: 'btn btn-ghost btn-lg', type: 'button', text: 'Cancel' });
-    const shareBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'button', text: n > 1 ? 'Share ' + n + ' Photos' : 'Share Photo' });
+    const shareBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'button' });
+
+    function renderPreviewGrid() {
+      const n = selected.length;
+      titleEl.textContent = n > 1 ? 'Share 1 post (' + n + ' photos)' : 'Share this memory';
+      subEl.textContent = n > 1
+        ? 'Guests can swipe left & right through all ' + n + ' photos in one post'
+        : (allowMultiple ? 'Tap + Add to include up to 10 swipeable photos in this post' : 'Ready to share with all guests');
+      shareBtn.textContent = n > 1 ? 'Share Post (' + n + ')' : 'Share Photo';
+      grid.classList.toggle('single', n === 1 && !allowMultiple);
+      grid.replaceChildren();
+
+      selected.forEach((item, idx) => {
+        const thumb = h('div', { class: 'thumb' },
+          h('img', { src: item.url, alt: 'Selected photo ' + (idx + 1) }),
+          n > 1 ? h('span', { class: 'thumb-badge', text: (idx + 1) + '/' + n }) : null,
+          n > 1 ? h('button', {
+            class: 'thumb-remove',
+            type: 'button',
+            'aria-label': 'Remove photo ' + (idx + 1),
+            text: '✕',
+            onclick: () => {
+              URL.revokeObjectURL(item.url);
+              selected.splice(idx, 1);
+              renderPreviewGrid();
+            }
+          }) : null
+        );
+        grid.append(thumb);
+      });
+
+      if (allowMultiple && n < CONFIG.MAX_BATCH) {
+        const addTile = h('button', {
+          class: 'thumb-add',
+          type: 'button',
+          onclick: () => pickMoreFiles()
+        }, h('span', { style: 'font-size:20px;line-height:1', text: '＋' }), h('span', { text: 'Add (' + n + '/' + CONFIG.MAX_BATCH + ')' }));
+        grid.append(addTile);
+      }
+    }
+
+    function pickMoreFiles() {
+      if (!addMoreInput) {
+        addMoreInput = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+        document.body.append(addMoreInput);
+      }
+      addMoreInput.onchange = () => {
+        const extra = Array.from(addMoreInput.files || [])
+          .filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name));
+        addMoreInput.value = '';
+        if (!extra.length) return;
+        const room = CONFIG.MAX_BATCH - selected.length;
+        const toAdd = extra.slice(0, room);
+        if (extra.length > room) toast('Max ' + CONFIG.MAX_BATCH + ' photos per post');
+        toAdd.forEach(file => selected.push({ file, url: URL.createObjectURL(file) }));
+        renderPreviewGrid();
+      };
+      addMoreInput.click();
+    }
+
+    renderPreviewGrid();
 
     const who = 'Posting as ' + Identity.name + (state.table ? ' · ' + state.table : '');
     const m = Modal.open({
       label: 'Share photos',
       content: [
-        h('h2', { text: n > 1 ? 'Share ' + n + ' memories' : 'Share this memory' }),
-        h('div', { class: 'preview-grid' + (n === 1 ? ' single' : '') }, items.map(it => it.thumb)),
-        caption, counter,
+        titleEl,
+        subEl,
+        grid,
+        caption,
+        counter,
         h('p', { class: 'tag-line', text: who }),
-        progress, label,
         h('div', { class: 'modal-actions' }, cancelBtn, shareBtn)
       ]
     });
-    m.result.then(() => setTimeout(() => urls.forEach(u => URL.revokeObjectURL(u)), 400));
+    m.result.then(() => setTimeout(() => selected.forEach(it => URL.revokeObjectURL(it.url)), 500));
     cancelBtn.addEventListener('click', () => m.close(false));
 
-    const setProgress = frac => {
-      const pct = Math.round(Math.max(0, Math.min(1, frac)) * 100);
-      bar.style.width = pct + '%';
-      progress.setAttribute('aria-valuenow', String(pct));
-    };
-
     shareBtn.addEventListener('click', async () => {
-      const todo = items.filter(it => it.status !== 'done');
-      if (!todo.length) return;
-      state.uploading = true;
-      m.dismissible = false;
-      shareBtn.disabled = cancelBtn.disabled = caption.disabled = true;
-      progress.hidden = label.hidden = false;
+      if (!selected.length) return;
+      setBusy(shareBtn, true, 'Preparing…');
+      cancelBtn.disabled = caption.disabled = true;
       const capText = cleanText(caption.value, 300);
-      const total = todo.length;
-      let done = 0;
-
-      for (const it of todo) {
-        label.textContent = total > 1 ? 'Sharing ' + (done + 1) + ' of ' + total + '…' : 'Sharing your photo…';
-        it.thumb.classList.remove('fail');
-        it.thumb.classList.add('busy');
-        it.stateEl.hidden = true;
-        let ticker = 0;
-        try {
-          setProgress((done + 0.05) / total);
-          const img = await compressImage(it.file);
-          setProgress((done + 0.25) / total);
-          // fetch() can't report upload progress without triggering a CORS preflight,
-          // so we ease the bar based on an estimated mobile upload speed.
-          const est = Math.max(1500, img.size / 120); // ~120 KB/s
-          const t0 = Date.now();
-          ticker = setInterval(() => {
-            const f = 1 - Math.exp(-(Date.now() - t0) / est);
-            setProgress((done + 0.25 + 0.7 * f) / total);
-          }, 150);
-          const post = await Api.post('upload', {
-            name: Identity.name,
-            table: state.table,
-            caption: capText,
-            mime: 'image/jpeg',
-            image: img.dataUrl.slice(img.dataUrl.indexOf(',') + 1)
-          }, 120000);
-          it.status = 'done';
-          it.thumb.classList.add('done');
-          it.stateEl.textContent = '✓';
-          onUploaded(post);
-        } catch (err) {
-          it.status = 'fail';
-          it.error = err.message || 'Upload failed';
-          it.thumb.classList.add('fail');
-          it.stateEl.textContent = '!';
-        } finally {
-          clearInterval(ticker);
-          it.thumb.classList.remove('busy');
-          it.stateEl.hidden = false;
-          done++;
-          setProgress(done / total);
-        }
-      }
-
-      state.uploading = false;
-      const failed = items.filter(it => it.status === 'fail');
-      const ok = items.filter(it => it.status === 'done').length;
-      if (!failed.length) {
+      const files = selected.map(it => it.file);
+      try {
+        await UploadQueue.enqueue({
+          name: Identity.name,
+          table: state.table,
+          caption: capText,
+          files
+        });
         m.close(true);
-        toast(ok > 1 ? 'Shared ' + ok + ' memories 💛' : 'Memory shared 💛');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else {
-        m.dismissible = true;
-        shareBtn.disabled = cancelBtn.disabled = false;
-        shareBtn.textContent = failed.length > 1 ? 'Retry ' + failed.length + ' Photos' : 'Retry';
-        cancelBtn.textContent = 'Close';
-        label.textContent = (ok ? ok + ' shared · ' : '') + failed.length + " couldn't upload — " + failed[0].error;
+      } catch (err) {
+        toast(err.message || "Couldn't read photo", 'error');
+        setBusy(shareBtn, false, selected.length > 1 ? 'Share Post (' + selected.length + ')' : 'Share Photo');
+        cancelBtn.disabled = caption.disabled = false;
       }
     });
-  }
-
-  function onUploaded(post) {
-    state.newestTs = Math.max(state.newestTs, post.ts);
-    if (matchesFilter(post)) {
-      addPost(post, 'prepend', true);
-      renderStatus();
-    }
   }
 
   /* ============================== FILTERS ============================== */
@@ -1106,9 +1556,9 @@
     const hide = entry.data.status !== 'Hidden';
     if (hide) {
       const yes = await Modal.confirm({
-        title: 'Hide this photo?',
-        message: 'It will be removed from the guest gallery. The original file stays safely in Google Drive and you can restore it anytime.',
-        okText: 'Hide Photo',
+        title: 'Hide this post?',
+        message: 'It will be removed from the guest gallery. The original photos stay safely in Google Drive and you can restore the post anytime.',
+        okText: 'Hide Post',
         danger: true
       });
       if (!yes) return;
@@ -1120,7 +1570,7 @@
       await Api.post('setPostStatus', { pass: state.admin, postId: entry.data.id, status });
       entry.data.status = status;
       updateAdminUI(entry);
-      toast(hide ? 'Photo hidden from guests' : 'Photo restored');
+      toast(hide ? 'Post hidden from guests' : 'Post restored');
     } catch (err) {
       handleAdminError(err);
     } finally {
@@ -1181,13 +1631,13 @@
 
   /* ============================== MOCK BACKEND (demo mode) ============================== */
   const Mock = (() => {
-    const KEY = 'wg_mock_v1';
-    const PASS = 'demo'; // demo-only passcode; the real one lives in Code.gs
+    const KEY = 'wg_mock_v2';
+    const PASS = 'demo';
     const NAMES = ['Maria', 'Jon', 'Lia', 'Tita Rose', 'Paolo', 'Bea', 'Carlo', 'Mika', 'Ninong Ben'];
-    const CAPTIONS = ['First dance under the lights ✨', 'The happiest couple!', '', 'Cheers to forever 🥂', 'That cake though 😍', '', 'Our table squad 💛', 'Golden hour magic', '', 'Best wedding ever!', 'Tears of joy 😭', ''];
+    const CAPTIONS = ['First dance under the lights ✨', 'Swipe to see our table shots! 🥂', '', 'Cheers to forever 🥂', 'That cake though 😍', '', 'Our table squad 💛', 'Golden hour magic', '', 'Best wedding ever!', 'Tears of joy 😭', ''];
     const TINTS = [['#E8DFD5', '#A68A64'], ['#F3E7DA', '#6F4E37'], ['#EADBC8', '#8C6E54'], ['#F6EEE6', '#B89B78'], ['#EFE2D3', '#5E4130']];
 
-    function img(i) {
+    function img(i, label) {
       const t = TINTS[i % TINTS.length];
       const tall = i % 3 !== 0;
       const w = 800, hh = tall ? 1000 : 800;
@@ -1196,7 +1646,7 @@
         "<rect width='100%' height='100%' fill='url(#g)'/>" +
         "<circle cx='" + w / 2 + "' cy='" + (hh / 2 - 40) + "' r='110' fill='none' stroke='white' stroke-opacity='.75' stroke-width='3'/>" +
         "<text x='50%' y='" + (hh / 2 - 22) + "' font-family='Georgia' font-size='64' fill='white' text-anchor='middle'>A&amp;R</text>" +
-        "<text x='50%' y='" + (hh / 2 + 130) + "' font-family='Georgia' font-style='italic' font-size='38' fill='white' fill-opacity='.9' text-anchor='middle'>Memory " + (i + 1) + '</text></svg>';
+        "<text x='50%' y='" + (hh / 2 + 130) + "' font-family='Georgia' font-style='italic' font-size='38' fill='white' fill-opacity='.9' text-anchor='middle'>" + (label || ('Memory ' + (i + 1))) + '</text></svg>';
       return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     }
 
@@ -1208,7 +1658,10 @@
       for (let i = 0; i < 14; i++) {
         const pid = 'Pdemo' + i;
         const ts = now - (i * 9 + 2) * 60000;
-        posts.push({ id: pid, ts, name: NAMES[i % NAMES.length], table: i % 4 === 3 ? '' : 'Table ' + ((i % 6) + 1), caption: CAPTIONS[i % CAPTIONS.length], url: img(i), fileId: '', likes: (i * 7) % 23, status: 'Active' });
+        const urls = i === 1
+          ? [img(i, 'Table 2 · Shot 1'), img(i + 2, 'Table 2 · Shot 2'), img(i + 4, 'Table 2 · Shot 3')]
+          : [img(i)];
+        posts.push({ id: pid, ts, name: NAMES[i % NAMES.length], table: i % 4 === 3 ? '' : 'Table ' + ((i % 6) + 1), caption: CAPTIONS[i % CAPTIONS.length], url: urls[0], urls, fileId: '', fileIds: urls.map(() => ''), likes: (i * 7) % 23, status: 'Active' });
         const nc = i % 4;
         for (let j = 0; j < nc; j++) {
           comments.push({ id: 'Cdemo' + i + '_' + j, postId: pid, ts: ts + (j + 1) * 45000, name: NAMES[(i + j + 2) % NAMES.length], text: ['So beautiful! 😍', 'Love this!', 'Crying already 😭', 'Congratulations! 💛'][(i + j) % 4], status: 'Active' });
@@ -1220,21 +1673,26 @@
     let db = LS.get(KEY, null) || seed();
     function save() {
       if (LS.set(KEY, db)) return;
-      // localStorage quota hit by uploaded images — keep data, swap images for placeholders
-      const lite = { posts: db.posts.map((p, i) => (/^data:image\/jpeg/.test(p.url) ? Object.assign({}, p, { url: img(i) }) : p)), comments: db.comments };
+      const lite = {
+        posts: db.posts.map((p, i) => Object.assign({}, p, {
+          url: img(i),
+          urls: (p.urls || [p.url]).map((_, k) => img(i + k))
+        })),
+        comments: db.comments
+      };
       LS.set(KEY, lite);
     }
     save();
 
     const cmp = (a, b) => (b.ts - a.ts) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
-    const withComments = list => list.map(p => Object.assign({}, p, {
+    const withComments = list => list.map(p => Object.assign({}, normalizePostMedia(p), {
       comments: db.comments.filter(c => c.postId === p.id && c.status !== 'Hidden').sort((a, b) => a.ts - b.ts)
     }));
     const isAdmin = pass => pass === PASS;
     const requireAdmin = pass => { if (!isAdmin(pass)) throw new ApiError('Incorrect passcode'); };
 
     async function handle(action, b) {
-      await sleep(action === 'upload' ? 900 : 220 + Math.random() * 200);
+      await sleep(action === 'uploadMedia' ? 350 : 180);
       const now = Date.now();
       const admin = isAdmin(b.pass);
       switch (action) {
@@ -1267,9 +1725,44 @@
           db.posts.filter(p => p.status !== 'Hidden').forEach(p => { if (!seen.has(norm(p.name))) seen.set(norm(p.name), p.name); });
           return { guests: Array.from(seen.values()).sort((x, y) => x.localeCompare(y)) };
         }
+        case 'uploadMedia': {
+          const fid = id('F');
+          return {
+            fileId: fid,
+            url: 'data:' + (b.mime || 'image/jpeg') + ';base64,' + b.image,
+            serverTime: now
+          };
+        }
+        case 'createPost': {
+          if (!b.name) throw new ApiError('Please tell us your name first');
+          const cid = b.clientId || id('P');
+          const existing = db.posts.find(x => x.id === cid);
+          if (existing) return Object.assign({}, existing, { comments: [], serverTime: now });
+          const media = Array.isArray(b.media) ? b.media : [];
+          const urls = media.map(m => m.url);
+          const fileIds = media.map(m => m.fileId || '');
+          const p = {
+            id: cid,
+            ts: now,
+            name: b.name,
+            table: b.table || '',
+            caption: b.caption || '',
+            url: urls[0] || '',
+            fileId: fileIds[0] || '',
+            urls,
+            fileIds,
+            likes: 0,
+            status: 'Active'
+          };
+          db.posts.push(p);
+          save();
+          return Object.assign({}, p, { comments: [], serverTime: now });
+        }
         case 'upload': {
           if (!b.name) throw new ApiError('Please tell us your name first');
-          const p = { id: id('P'), ts: now, name: b.name, table: b.table || '', caption: b.caption || '', url: 'data:' + (b.mime || 'image/jpeg') + ';base64,' + b.image, fileId: '', likes: 0, status: 'Active' };
+          const imgs = Array.isArray(b.images) && b.images.length ? b.images : [b.image];
+          const urls = imgs.map(raw => 'data:' + (b.mime || 'image/jpeg') + ';base64,' + raw);
+          const p = { id: b.clientId || id('P'), ts: now, name: b.name, table: b.table || '', caption: b.caption || '', url: urls[0], urls, fileId: '', fileIds: urls.map(() => ''), likes: 0, status: 'Active' };
           db.posts.push(p); save();
           return Object.assign({}, p, { comments: [], serverTime: now });
         }
@@ -1304,11 +1797,11 @@
       }
     }
 
-    // Test hooks (demo mode only): simulate other guests' activity.
     const hooks = {
       addPost(name) {
         const i = db.posts.length;
-        db.posts.push({ id: id('P'), ts: Date.now(), name: name || NAMES[i % NAMES.length], table: 'Table ' + ((i % 6) + 1), caption: 'Fresh from the dance floor 💃', url: img(i), fileId: '', likes: 0, status: 'Active' });
+        const u = img(i);
+        db.posts.push({ id: id('P'), ts: Date.now(), name: name || NAMES[i % NAMES.length], table: 'Table ' + ((i % 6) + 1), caption: 'Fresh from the dance floor 💃', url: u, urls: [u], fileId: '', fileIds: [''], likes: 0, status: 'Active' });
         save();
       },
       bumpLikes() { db.posts.forEach(p => { p.likes += 1; }); save(); },
@@ -1326,12 +1819,10 @@
 
   /* ============================== BOOT ============================== */
   function boot() {
-    // Personalize text
     $$('[data-couple]').forEach(n => { n.textContent = CONFIG.COUPLE; });
     $$('[data-date]').forEach(n => { n.textContent = CONFIG.DATE; });
     document.title = CONFIG.COUPLE + ' · Wedding Gallery';
 
-    // Table from QR
     state.table = initTable();
     if (state.table) {
       el.welcomeTable.textContent = '📍 You\u2019re at ' + state.table;
@@ -1343,7 +1834,6 @@
     renderIdentity();
     if (state.admin) { document.body.classList.add('is-admin'); el.adminBanner.hidden = false; }
 
-    // Events
     el.enter.addEventListener('click', enterFeed);
     el.info.addEventListener('click', showWelcome);
     el.identity.addEventListener('click', () => Identity.edit());
@@ -1351,8 +1841,8 @@
     el.adminExit.addEventListener('click', () => exitAdmin());
     el.camera.addEventListener('click', () => startCapture('camera'));
     el.upload.addEventListener('click', () => startCapture('gallery'));
-    el.cameraInput.addEventListener('change', () => onFilesChosen(el.cameraInput));
-    el.galleryInput.addEventListener('change', () => onFilesChosen(el.galleryInput));
+    el.cameraInput.addEventListener('change', () => onFilesChosen(el.cameraInput, 'camera'));
+    el.galleryInput.addEventListener('change', () => onFilesChosen(el.galleryInput, 'gallery'));
     el.filters.addEventListener('click', e => {
       const chip = e.target.closest('.chip');
       if (chip) onFilterClick(chip.dataset.filter);
@@ -1372,14 +1862,23 @@
       });
     }, { passive: true });
 
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { sync(); refreshTimes(); } });
-    window.addEventListener('online', () => { toast('Back online'); sync(); });
-    window.addEventListener('offline', () => toast("You're offline — we'll reconnect automatically", 'error'));
-    window.addEventListener('beforeunload', e => { if (state.uploading) { e.preventDefault(); e.returnValue = ''; } });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        UploadQueue.resumeAll();
+        sync();
+        refreshTimes();
+      }
+    });
+    window.addEventListener('online', () => {
+      toast('Back online — resuming uploads');
+      UploadQueue.resumeAll();
+      sync();
+    });
+    window.addEventListener('offline', () => toast("You're offline — photos will upload automatically when signal returns", 'error'));
+    window.addEventListener('beforeunload', e => { if (UploadQueue.hasActive()) { e.preventDefault(); e.returnValue = ''; } });
     setInterval(refreshTimes, 60000);
 
-    // Prefetch the feed even while the welcome screen is visible
-    loadFeed(true);
+    loadFeed(true).then(() => UploadQueue.restoreFromDisk());
 
     if (SS.get(K.entered, false)) enterFeed();
     else el.welcome.hidden = false;
@@ -1388,9 +1887,8 @@
       window.__wgMock = Mock.hooks;
       if (!SS.get(K.demoNote, false)) {
         SS.set(K.demoNote, true);
-        setTimeout(() => toast('Demo mode — set API_URL in app.js to go live'), 600);
+        setTimeout(() => toast('Demo mode — remove ?mock=1 to use live backend'), 600);
       }
-      console.info('[Wedding Gallery] Demo mode. Admin passcode (demo only): "demo". Hooks: window.__wgMock');
     }
   }
 

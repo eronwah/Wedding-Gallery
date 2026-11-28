@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aaron &amp; Ram · Printable Table QR Cards</title>
+  <link rel="icon" type="image/svg+xml" href="assets/monogram-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <style>
+    :root {
+      --bg: #FAF6F2;
+      --card: #FFFFFF;
+      --line: #E8DFD5;
+      --brown: #6F4E37;
+      --brown-dark: #5A3E2B;
+      --tan: #A68A64;
+      --ink: #2C1E16;
+      --muted: #7A6A5E;
+      --serif: "Playfair Display", Georgia, serif;
+      --sans: "Plus Jakarta Sans", system-ui, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      color: var(--ink);
+      background: #EFE7DE;
+      -webkit-font-smoothing: antialiased;
+    }
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(250, 246, 242, .96);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+      padding: 16px 24px;
+      box-shadow: 0 4px 20px rgba(44, 30, 22, .06);
+    }
+    .toolbar-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: grid;
+      gap: 14px;
+    }
+    .toolbar-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 42px; height: 42px; }
+    .brand h1 { margin: 0; font-family: var(--serif); font-size: 22px; font-weight: 500; }
+    .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+    .controls {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1.6fr 1fr;
+      gap: 12px;
+      align-items: end;
+    }
+    @media (max-width: 820px) {
+      .controls { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 520px) {
+      .controls { grid-template-columns: 1fr; }
+    }
+    label { display: grid; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    input, select {
+      height: 40px;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      border-radius: 9999px;
+      background: #fff;
+      font: inherit;
+      font-size: 13.5px;
+      color: var(--ink);
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--tan); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 18px;
+      border-radius: 9999px;
+      border: 1px solid transparent;
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all .18s ease;
+    }
+    .btn-primary { background: var(--brown); color: #fff; }
+    .btn-primary:hover { background: var(--brown-dark); }
+    .btn-outline { background: #fff; color: var(--brown); border-color: var(--brown); }
+    .btn-outline:hover { background: var(--bg); }
+    .btn-xs { height: 30px; padding: 0 12px; font-size: 12px; }
+
+    /* Cards grid */
+    .sheet-preview {
+      max-width: 1080px;
+      margin: 24px auto 48px;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 24px;
+    }
+    .sheet-preview.large {
+      grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    }
+
+    .qr-card {
+      position: relative;
+      background: var(--bg);
+      border: 1.5px solid var(--line);
+      border-radius: 22px;
+      padding: 26px 22px 22px;
+      text-align: center;
+      box-shadow: 0 10px 26px rgba(44, 30, 22, .08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .qr-card-inner {
+      width: 100%;
+      border: 1px solid var(--tan);
+      border-radius: 16px;
+      padding: 20px 16px 18px;
+      background: linear-gradient(180deg, #FFFFFF 0%, #FAF6F2 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .card-monogram { width: 76px; height: 76px; object-fit: contain; margin-bottom: 6px; }
+    .card-eyebrow {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .24em;
+      text-transform: uppercase;
+      color: var(--tan);
+      margin: 2px 0 4px;
+    }
+    .card-couple {
+      font-family: var(--serif);
+      font-size: 26px;
+      font-weight: 500;
+      line-height: 1.1;
+      margin: 0;
+      color: var(--ink);
+    }
+    .card-date {
+      font-family: var(--serif);
+      font-style: italic;
+      font-size: 13px;
+      color: var(--muted);
+      margin: 3px 0 12px;
+    }
+    .card-table-pill {
+      display: inline-block;
+      padding: 5px 18px;
+      border-radius: 9999px;
+      background: var(--brown);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+    .qr-box {
+      padding: 12px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 2px 10px rgba(44, 30, 22, .05);
+      display: inline-flex;
+    }
+    .qr-box canvas {
+      width: 176px;
+      height: 176px;
+      display: block;
+    }
+    .card-cta {
+      margin: 14px 0 4px;
+      font-family: var(--serif);
+      font-size: 16px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .card-steps {
+      margin: 0;
+      font-size: 11.5px;
+      color: var(--muted);
+      max-width: 230px;
+      line-height: 1.45;
+    }
+    .card-actions {
+      margin-top: 12px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .card-url {
+      font-size: 10.5px;
+      color: var(--muted);
+      max-width: 260px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-top: 6px;
+    }
+
+    @media print {
+      @page { margin: 10mm; }
+      body { background: #fff; }
+      .toolbar, .card-actions, .card-url { display: none !important; }
+      .sheet-preview {
+        margin: 0;
+        padding: 0;
+        grid-template-columns: 1fr 1fr;
+        gap: 12mm;
+      }
+      .sheet-preview.large {
+        grid-template-columns: 1fr;
+      }
+      .qr-card {
+        box-shadow: none;
+        border: 1.5px solid #D5C7B8;
+        padding: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="toolbar-inner">
+      <div class="toolbar-head">
+        <div class="brand">
+          <img src="assets/monogram-mark.svg" alt="A&amp;R">
+          <div>
+            <h1>Aaron &amp; Ram · Table QR Card Studio</h1>
+            <p>Each QR code tags the guest's table automatically when scanned (`?table=Table%201`, etc.)</p>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn btn-outline" href="index.html">← Back to Gallery</a>
+          <button class="btn btn-primary" id="printBtn" type="button">🖨️ Print / Save as PDF</button>
+        </div>
+      </div>
+
+      <div class="controls">
+        <label>
+          Hosted Gallery URL (where index.html is deployed)
+          <input type="url" id="baseUrlInput" placeholder="https://your-wedding-site.com/">
+        </label>
+        <label>
+          Numbered Tables (1 to N)
+          <input type="number" id="tableCountInput" min="0" max="100" value="12">
+        </label>
+        <label>
+          Extra Custom Tables (comma-separated, optional)
+          <input type="text" id="customTablesInput" placeholder="Presidential, VIP 1, Family" value="Presidential Table">
+        </label>
+        <label>
+          Print Card Size
+          <select id="sizeSelect">
+            <option value="standard">4 per page (Table Tent)</option>
+            <option value="large">2 per page (5×7 Frame)</option>
+          </select>
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <main class="sheet-preview" id="cardsGrid"></main>
+
+  <script>
+  /* =========================================================
+     Self-Contained ISO/IEC 18004 QR Code Generator (Byte Mode, ECC-M, Versions 1..10)
+     Zero external dependencies — works offline & prints cleanly
+     ========================================================= */
+  const QR = (() => {
+    // Capacities for Byte mode at Error Correction Level L (0) and M (1)
+    // Using Level M (15% recovery) so wedding table cards scan reliably even in dim reception lighting.
+    // Table of [version]: [totalCodewords, ecCodewordsPerBlock, numBlocksGroup1, dataCwGroup1, numBlocksGroup2, dataCwGroup2] for ECC Level M
+    const V_M = [
+      null,
+      [26, 10, 1, 16, 0, 0],   // v1: 14 bytes
+      [44, 16, 1, 28, 0, 0],   // v2: 26 bytes
+      [70, 26, 1, 44, 0, 0],   // v3: 42 bytes
+      [100, 18, 2, 32, 0, 0],  // v4: 62 bytes
+      [134, 24, 2, 43, 0, 0],  // v5: 84 bytes
+      [172, 16, 4, 27, 0, 0],  // v6: 106 bytes
+      [196, 18, 4, 31, 0, 0],  // v7: 122 bytes
+      [242, 22, 2, 38, 2, 39], // v8: 152 bytes
+      [292, 22, 3, 36, 2, 37], // v9: 180 bytes
+      [346, 26, 4, 43, 1, 44]  // v10: 213 bytes
+    ];
+
+    const ALIGN = [
+      null, [], [6, 18], [6, 22], [6, 26], [6, 30],
+      [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]
+    ];
+
+    // GF(256) with primitive polynomial 0x11d
+    const EXP = new Uint8Array(512);
+    const LOG = new Uint8Array(256);
+    (() => {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        EXP[i] = x;
+        LOG[x] = i;
+        x <<= 1;
+        if (x & 0x100) x ^= 0x11d;
+      }
+      for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+    })();
+
+    function gfMul(a, b) {
+      return (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+    }
+
+    function rsGenPoly(degree) {
+      let poly = new Uint8Array([1]);
+      for (let i = 0; i < degree; i++) {
+        const next = new Uint8Array(poly.length + 1);
+        const root = EXP[i];
+        for (let j = 0; j < poly.length; j++) {
+          next[j] ^= poly[j];
+          next[j + 1] ^= gfMul(poly[j], root);
+        }
+        poly = next;
+      }
+      return poly;
+    }
+
+    function rsRemainder(data, ecLen) {
+      const gen = rsGenPoly(ecLen);
+      const rem = new Uint8Array(ecLen);
+      for (let i = 0; i < data.length; i++) {
+        const factor = data[i] ^ rem[0];
+        rem.copyWithin(0, 1);
+        rem[ecLen - 1] = 0;
+        if (factor !== 0) {
+          for (let j = 0; j < ecLen; j++) {
+            rem[j] ^= gfMul(gen[j + 1], factor);
+          }
+        }
+      }
+      return rem;
+    }
+
+    function encodeData(text) {
+      const bytes = new TextEncoder().encode(text);
+      let ver = 1;
+      while (ver <= 10) {
+        const info = V_M[ver];
+        const totalData = info[2] * info[3] + info[4] * info[5];
+        const overhead = ver < 10 ? 2 : 3;
+        if (bytes.length + overhead <= totalData) break;
+        ver++;
+      }
+      if (ver > 10) throw new Error('URL is too long for QR v10');
+
+      const info = V_M[ver];
+      const totalData = info[2] * info[3] + info[4] * info[5];
+      const bits = [];
+      const pushBits = (val, len) => {
+        for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
+      };
+
+      // Mode indicator: Byte mode = 0100
+      pushBits(0b0100, 4);
+      pushBits(bytes.length, ver < 10 ? 8 : 16);
+      for (const b of bytes) pushBits(b, 8);
+
+      // Terminator
+      const maxBits = totalData * 8;
+      pushBits(0, Math.min(4, maxBits - bits.length));
+      while (bits.length % 8 !== 0) bits.push(0);
+
+      const codewords = new Uint8Array(totalData);
+      for (let i = 0; i < bits.length / 8; i++) {
+        let b = 0;
+        for (let j = 0; j < 8; j++) b = (b << 1) | bits[i * 8 + j];
+        codewords[i] = b;
+      }
+      const pads = [0xEC, 0x11];
+      for (let i = bits.length / 8, p = 0; i < totalData; i++, p ^= 1) {
+        codewords[i] = pads[p];
+      }
+
+      // Split into blocks & compute Reed-Solomon EC
+      const ecLen = info[1];
+      const blocks = [];
+      const ecBlocks = [];
+      let offset = 0;
+      for (let g = 0; g < 2; g++) {
+        const count = info[2 + g * 2];
+        const len = info[3 + g * 2];
+        for (let b = 0; b < count; b++) {
+          const slice = codewords.slice(offset, offset + len);
+          offset += len;
+          blocks.push(slice);
+          ecBlocks.push(rsRemainder(slice, ecLen));
+        }
+      }
+
+      // Interleave data and EC codewords
+      const finalBytes = [];
+      const maxDataLen = Math.max(...blocks.map(b => b.length));
+      for (let i = 0; i < maxDataLen; i++) {
+        for (const b of blocks) if (i < b.length) finalBytes.push(b[i]);
+      }
+      for (let i = 0; i < ecLen; i++) {
+        for (const eb of ecBlocks) finalBytes.push(eb[i]);
+      }
+
+      return { ver, finalBytes };
+    }
+
+    function buildMatrix(text) {
+      const { ver, finalBytes } = encodeData(text);
+      const size = ver * 4 + 17;
+      const mat = Array.from({ length: size }, () => new Int8Array(size));
+      const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+
+      function setFunc(r, c, val) {
+        if (r < 0 || r >= size || c < 0 || c >= size) return;
+        mat[r][c] = val ? 1 : 0;
+        isFunc[r][c] = 1;
+      }
+
+      function finder(row, col) {
+        for (let dr = -1; dr <= 7; dr++) {
+          for (let dc = -1; dc <= 7; dc++) {
+            const on = (dr >= 0 && dr <= 6 && (dc === 0 || dc === 6)) ||
+                       (dc >= 0 && dc <= 6 && (dr === 0 || dr === 6)) ||
+                       (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4);
+            setFunc(row + dr, col + dc, on);
+          }
+        }
+      }
+
+      finder(0, 0);
+      finder(0, size - 7);
+      finder(size - 7, 0);
+
+      // Timing patterns
+      for (let i = 8; i < size - 8; i++) {
+        setFunc(6, i, i % 2 === 0);
+        setFunc(i, 6, i % 2 === 0);
+      }
+
+      // Alignment patterns
+      const pos = ALIGN[ver];
+      for (const r of pos) {
+        for (const c of pos) {
+          if ((r === 6 && c === 6) || (r === 6 && c === size - 7) || (r === size - 7 && c === 6)) continue;
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              const on = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+              setFunc(r + dr, c + dc, on);
+            }
+          }
+        }
+      }
+
+      // Reserve format info & dark module
+      for (let i = 0; i < 9; i++) {
+        if (i !== 6) {
+          if (!isFunc[8][i]) isFunc[8][i] = 1;
+          if (!isFunc[i][8]) isFunc[i][8] = 1;
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        isFunc[8][size - 1 - i] = 1;
+        isFunc[size - 1 - i][8] = 1;
+      }
+      setFunc(size - 8, 8, true);
+
+      // Version info for v >= 7
+      if (ver >= 7) {
+        let rem = ver;
+        for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1F25);
+        const vBits = (ver << 12) | rem;
+        for (let i = 0; i < 18; i++) {
+          const bit = (vBits >>> i) & 1;
+          const a = size - 11 + (i % 3), b = Math.floor(i / 3);
+          setFunc(b, a, bit);
+          setFunc(a, b, bit);
+        }
+      }
+
+      // Place data bits in upward/downward 2-column zig-zag
+      let bitIdx = 0;
+      const totalBits = finalBytes.length * 8;
+      for (let right = size - 1; right >= 1; right -= 2) {
+        if (right === 6) right = 5;
+        for (let vert = 0; vert < size; vert++) {
+          for (let j = 0; j < 2; j++) {
+            const c = right - j;
+            const upward = ((right + 1) & 2) === 0;
+            const r = upward ? size - 1 - vert : vert;
+            if (!isFunc[r][c]) {
+              let bit = 0;
+              if (bitIdx < totalBits) {
+                bit = (finalBytes[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1;
+                bitIdx++;
+              }
+              // Mask pattern 0: (r + c) % 2 === 0
+              if ((r + c) % 2 === 0) bit ^= 1;
+              mat[r][c] = bit;
+            }
+          }
+        }
+      }
+
+      // Write format information for ECC Level M (00) + Mask 0 (000) -> data = 0b00000
+      // Precomputed BCH(15,5) masked with 0x5412 for (Level M=00, Mask 0=000) is 0x5412 = 21522
+      const fmt = 0x5412;
+      for (let i = 0; i <= 5; i++) setFunc(8, i, (fmt >>> i) & 1);
+      setFunc(8, 7, (fmt >>> 6) & 1);
+      setFunc(8, 8, (fmt >>> 7) & 1);
+      setFunc(7, 8, (fmt >>> 8) & 1);
+      for (let i = 9; i < 15; i++) setFunc(14 - i, 8, (fmt >>> i) & 1);
+
+      for (let i = 0; i < 8; i++) setFunc(size - 1 - i, 8, (fmt >>> i) & 1);
+      for (let i = 8; i < 15; i++) setFunc(8, size - 15 + i, (fmt >>> i) & 1);
+
+      return mat;
+    }
+
+    function renderToCanvas(canvas, text, fg = '#2C1E16', bg = '#FFFFFF') {
+      const mat = buildMatrix(text);
+      const quiet = 2;
+      const count = mat.length + quiet * 2;
+      const scale = 8;
+      canvas.width = canvas.height = count * scale;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = fg;
+      for (let r = 0; r < mat.length; r++) {
+        for (let c = 0; c < mat.length; c++) {
+          if (mat[r][c]) {
+            ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+          }
+        }
+      }
+    }
+
+    return { renderToCanvas };
+  })();
+
+  /* =========================================================
+     Table Card Builder & PNG Exporter
+     ========================================================= */
+  const baseUrlInput = document.getElementById('baseUrlInput');
+  const tableCountInput = document.getElementById('tableCountInput');
+  const customTablesInput = document.getElementById('customTablesInput');
+  const sizeSelect = document.getElementById('sizeSelect');
+  const cardsGrid = document.getElementById('cardsGrid');
+  const printBtn = document.getElementById('printBtn');
+
+  // Default to the current folder's index.html URL
+  const defaultBase = location.href.replace(/\/qr-cards\.html.*$/i, '/');
+  baseUrlInput.value = defaultBase;
+
+  function buildTableUrl(base, tableName) {
+    try {
+      const u = new URL(base);
+      u.searchParams.set('table', tableName);
+      return u.toString();
+    } catch (e) {
+      const sep = base.includes('?') ? '&' : '?';
+      return base + sep + 'table=' + encodeURIComponent(tableName);
+    }
+  }
+
+  function getTablesList() {
+    const n = Math.max(0, Math.min(100, parseInt(tableCountInput.value, 10) || 0));
+    const list = [];
+    for (let i = 1; i <= n; i++) list.push('Table ' + i);
+    const custom = (customTablesInput.value || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    return list.concat(custom);
+  }
+
+  function downloadQrPng(canvas, tableName) {
+    const a = document.createElement('a');
+    a.download = 'Aaron-Ram-QR-' + tableName.replace(/[^a-z0-9]+/gi, '-') + '.png';
+    a.href = canvas.toDataURL('image/png');
+    a.click();
+  }
+
+  function renderCards() {
+    const base = baseUrlInput.value.trim() || defaultBase;
+    const tables = getTablesList();
+    cardsGrid.classList.toggle('large', sizeSelect.value === 'large');
+    cardsGrid.replaceChildren();
+
+    tables.forEach(tableName => {
+      const targetUrl = buildTableUrl(base, tableName);
+      const card = document.createElement('article');
+      card.className = 'qr-card';
+
+      const inner = document.createElement('div');
+      inner.className = 'qr-card-inner';
+
+      const logo = document.createElement('img');
+      logo.className = 'card-monogram';
+      logo.src = 'assets/monogram.svg';
+      logo.alt = 'Aaron & Ram';
+
+      const eye = document.createElement('p');
+      eye.className = 'card-eyebrow';
+      eye.textContent = 'Share Our Wedding Memories';
+
+      const couple = document.createElement('h2');
+      couple.className = 'card-couple';
+      couple.textContent = 'Aaron & Ram';
+
+      const date = document.createElement('p');
+      date.className = 'card-date';
+      date.textContent = 'July 28, 2027';
+
+      const pill = document.createElement('div');
+      pill.className = 'card-table-pill';
+      pill.textContent = tableName;
+
+      const qrBox = document.createElement('div');
+      qrBox.className = 'qr-box';
+      const canvas = document.createElement('canvas');
+      QR.renderToCanvas(canvas, targetUrl, '#2C1E16', '#FFFFFF');
+      qrBox.append(canvas);
+
+      const cta = document.createElement('p');
+      cta.className = 'card-cta';
+      cta.textContent = 'Scan with your phone camera';
+
+      const steps = document.createElement('p');
+      steps.className = 'card-steps';
+      steps.textContent = 'Snap or upload your photos, heart your favorites & leave us a note — no app or login needed.';
+
+      inner.append(logo, eye, couple, date, pill, qrBox, cta, steps);
+
+      const actions = document.createElement('div');
+      actions.className = 'card-actions';
+
+      const dlBtn = document.createElement('button');
+      dlBtn.className = 'btn btn-outline btn-xs';
+      dlBtn.type = 'button';
+      dlBtn.textContent = '⬇ QR PNG';
+      dlBtn.onclick = () => downloadQrPng(canvas, tableName);
+
+      const testLink = document.createElement('a');
+      testLink.className = 'btn btn-outline btn-xs';
+      testLink.href = targetUrl;
+      testLink.target = '_blank';
+      testLink.rel = 'noopener';
+      testLink.textContent = '↗ Test Table Link';
+
+      actions.append(dlBtn, testLink);
+
+      const urlNote = document.createElement('div');
+      urlNote.className = 'card-url';
+      urlNote.textContent = targetUrl;
+
+      card.append(inner, actions, urlNote);
+      cardsGrid.append(card);
+    });
+  }
+
+  baseUrlInput.addEventListener('input', renderCards);
+  tableCountInput.addEventListener('input', renderCards);
+  customTablesInput.addEventListener('input', renderCards);
+  sizeSelect.addEventListener('change', renderCards);
+  printBtn.addEventListener('click', () => window.print());
+
+  renderCards();
+  </script>
+</body>
+</html>

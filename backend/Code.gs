@@ -2,13 +2,13 @@
  * Aaron & Ram — Wedding Photo Gallery backend
  * Google Apps Script (standalone) · Google Sheets (database) · Google Drive (photos)
  *
- * Deploy: Deploy → New deployment → Web app
+ * Deploy: Deploy → New deployment → Web app (or Manage deployments → Edit → New version)
  *   Execute as: Me   ·   Who has access: Anyone
  * Copy the /exec URL into API_URL at the top of app.js.
  *
  * GET  ?action=feed|sync|guests|ping
  * POST (Content-Type: text/plain;charset=utf-8, JSON body with "action")
- *      upload | like | comment | feed | sync | adminVerify | setPostStatus | hideComment
+ *      uploadMedia | createPost | upload | like | comment | feed | sync | adminVerify | setPostStatus | hideComment
  */
 
 /* ============================== CONFIG ============================== */
@@ -26,6 +26,7 @@ var CONFIG = {
   MAX_TABLE: 30,
   MAX_CAPTION: 300,
   MAX_COMMENT: 500,
+  MAX_MEDIA_PER_POST: 10,
   MAX_IMAGE_B64: 10 * 1024 * 1024, // ~7.5 MB of binary after decoding
   PAGE_MAX: 30,                    // hard cap for one feed page
   FRESH_MAX: 20,                   // max new posts returned by one sync
@@ -48,7 +49,7 @@ function doGet(e) {
       case 'feed': return feed_(p);
       case 'sync': return sync_(p);
       case 'guests': return guests_();
-      case 'ping': return { pong: true, serverTime: Date.now() };
+      case 'ping': return { pong: true, version: 2, serverTime: Date.now() };
       default: throw new Error('Unknown action');
     }
   });
@@ -63,6 +64,8 @@ function doPost(e) {
       throw new Error('Invalid request body');
     }
     switch (b.action) {
+      case 'uploadMedia': return uploadMedia_(b);
+      case 'createPost': return createPost_(b);
       case 'upload': return upload_(b);
       case 'like': return like_(b);
       case 'comment': return comment_(b);
@@ -162,44 +165,156 @@ function guests_() {
 }
 
 /* ============================== WRITE ============================== */
-function upload_(b) {
-  var name = clean_(b.name, CONFIG.MAX_NAME);
-  if (!name) throw new Error('Please tell us your name first');
-  var table = clean_(b.table, CONFIG.MAX_TABLE);
-  var caption = clean_(b.caption, CONFIG.MAX_CAPTION);
-
-  var data = String(b.image || '');
+/**
+ * Saves one base64 image to Google Drive and returns { fileId, url }.
+ * Used by the chunked mobile-data upload queue so each photo is its own lightweight request.
+ */
+function saveImageToDrive_(rawImage, rawMime, name, table, caption, tag) {
+  var data = String(rawImage || '');
   var m = data.match(/^data:(image\/[a-z0-9.+-]+);base64,/i);
-  var mime = String(m ? m[1] : (b.mime || 'image/jpeg')).toLowerCase();
+  var mime = String(m ? m[1] : (rawMime || 'image/jpeg')).toLowerCase();
   if (m) data = data.slice(m[0].length);
   if (!/^image\/(jpeg|png|webp)$/.test(mime)) throw new Error('Unsupported image type');
   if (!data) throw new Error('No image received');
   if (data.length > CONFIG.MAX_IMAGE_B64) throw new Error('Image is too large');
 
   var bytes = Utilities.base64Decode(data);
-  var id = newId_('P');
   var ext = mime === 'image/png' ? 'png' : (mime === 'image/webp' ? 'webp' : 'jpg');
   var fname = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd_HHmmss') + '_' +
-    slug_(name) + (table ? '_' + slug_(table) : '') + '_' + id + '.' + ext;
+    slug_(name) + (table ? '_' + slug_(table) : '') + '_' + (tag || newId_('M')) + '.' + ext;
 
-  // Drive work happens outside the lock (it is the slow part).
   var file = DriveApp.getFolderById(CONFIG.FOLDER_ID).createFile(Utilities.newBlob(bytes, mime, fname));
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   if (caption) { try { file.setDescription(name + ': ' + caption); } catch (ignore) {} }
   var fileId = file.getId();
-  var url = 'https://lh3.googleusercontent.com/d/' + fileId;
+  return {
+    fileId: fileId,
+    url: 'https://lh3.googleusercontent.com/d/' + fileId
+  };
+}
+
+/**
+ * Step 1 of chunked carousel upload: upload 1 compressed photo to Drive.
+ */
+function uploadMedia_(b) {
+  var name = clean_(b.name, CONFIG.MAX_NAME) || 'Guest';
+  var table = clean_(b.table, CONFIG.MAX_TABLE);
+  var caption = clean_(b.caption, CONFIG.MAX_CAPTION);
+  var idx = Number(b.index) ? ('p' + Number(b.index)) : newId_('M');
+  var saved = saveImageToDrive_(b.image, b.mime, name, table, caption, idx);
+  return {
+    fileId: saved.fileId,
+    url: saved.url,
+    serverTime: Date.now()
+  };
+}
+
+/**
+ * Step 2 of chunked carousel upload: finalize 1 single post with 1..10 uploaded photos.
+ * Idempotent on clientId so mobile-data retries never create duplicate posts.
+ */
+function createPost_(b) {
+  var name = clean_(b.name, CONFIG.MAX_NAME);
+  if (!name) throw new Error('Please tell us your name first');
+  var table = clean_(b.table, CONFIG.MAX_TABLE);
+  var caption = clean_(b.caption, CONFIG.MAX_CAPTION);
+  var rawId = clean_(b.clientId, 32).replace(/[^a-zA-Z0-9_-]/g, '');
+  var id = rawId && /^P[a-zA-Z0-9_-]{4,30}$/.test(rawId) ? rawId : newId_('P');
+
+  var media = Array.isArray(b.media) ? b.media : [];
+  if (!media.length) throw new Error('No photos to post');
+  if (media.length > CONFIG.MAX_MEDIA_PER_POST) media = media.slice(0, CONFIG.MAX_MEDIA_PER_POST);
+
+  var urls = [];
+  var fileIds = [];
+  media.forEach(function (item) {
+    var fid = clean_(item && item.fileId, 120).replace(/[\r\n|,]/g, '');
+    var u = clean_(item && item.url, 500).replace(/[\r\n|]/g, '');
+    if (!u && fid) u = 'https://lh3.googleusercontent.com/d/' + fid;
+    if (u) {
+      urls.push(u);
+      fileIds.push(fid || '');
+    }
+  });
+  if (!urls.length) throw new Error('Invalid photo links');
 
   var ts;
+  var existing = null;
   withLock_(function () {
+    var sh = sheet_(POSTS, POST_HEADERS);
+    var row = findRow_(sh, id);
+    if (row > 0) {
+      var vals = sh.getRange(row, 1, 1, POST_HEADERS.length).getValues()[0];
+      existing = postObj_(vals);
+      return;
+    }
     ts = new Date();
-    sheet_(POSTS, POST_HEADERS).appendRow([id, ts, safe_(name), safe_(table), safe_(caption), url, fileId, 0, 'Active']);
+    sh.appendRow([
+      id,
+      ts,
+      safe_(name),
+      safe_(table),
+      safe_(caption),
+      urls.join('\n'),
+      fileIds.join('\n'),
+      0,
+      'Active'
+    ]);
   });
   cacheClear_();
 
+  if (existing) {
+    existing.comments = [];
+    existing.serverTime = Date.now();
+    return existing;
+  }
+
   return {
-    id: id, ts: ts.getTime(), name: name, table: table, caption: caption,
-    url: url, fileId: fileId, likes: 0, status: 'Active', comments: [], serverTime: Date.now()
+    id: id,
+    ts: ts.getTime(),
+    name: name,
+    table: table,
+    caption: caption,
+    url: urls[0],
+    fileId: fileIds[0],
+    urls: urls,
+    fileIds: fileIds,
+    likes: 0,
+    status: 'Active',
+    comments: [],
+    serverTime: Date.now()
   };
+}
+
+/**
+ * Single-request upload (1 photo, or an array of base64 images in b.images).
+ */
+function upload_(b) {
+  var name = clean_(b.name, CONFIG.MAX_NAME);
+  if (!name) throw new Error('Please tell us your name first');
+  var table = clean_(b.table, CONFIG.MAX_TABLE);
+  var caption = clean_(b.caption, CONFIG.MAX_CAPTION);
+  var rawId = clean_(b.clientId, 32).replace(/[^a-zA-Z0-9_-]/g, '');
+  var id = rawId && /^P[a-zA-Z0-9_-]{4,30}$/.test(rawId) ? rawId : newId_('P');
+
+  var list = Array.isArray(b.images) && b.images.length ? b.images : [b.image];
+  if (list.length > CONFIG.MAX_MEDIA_PER_POST) list = list.slice(0, CONFIG.MAX_MEDIA_PER_POST);
+
+  var media = [];
+  for (var i = 0; i < list.length; i++) {
+    var item = list[i];
+    var imgData = (item && typeof item === 'object') ? item.image : item;
+    var imgMime = (item && typeof item === 'object') ? item.mime : b.mime;
+    media.push(saveImageToDrive_(imgData, imgMime, name, table, caption, id + '_' + (i + 1)));
+  }
+
+  return createPost_({
+    clientId: id,
+    name: name,
+    table: table,
+    caption: caption,
+    media: media
+  });
 }
 
 function like_(b) {
@@ -332,15 +447,26 @@ function loadAll_() {
   return db;
 }
 
+function splitList_(v) {
+  return String(v || '')
+    .split(/[\r\n|]+/)
+    .map(function (s) { return s.trim(); })
+    .filter(Boolean);
+}
+
 function postObj_(r) {
+  var urls = splitList_(r[P.URL]);
+  var fileIds = splitList_(r[P.FILE]);
   return {
     id: String(r[P.ID]),
     ts: toMs_(r[P.TS]),
     name: String(r[P.NAME] || ''),
     table: String(r[P.TABLE] || ''),
     caption: String(r[P.CAPTION] || ''),
-    url: String(r[P.URL] || ''),
-    fileId: String(r[P.FILE] || ''),
+    url: urls[0] || '',
+    fileId: fileIds[0] || '',
+    urls: urls,
+    fileIds: fileIds,
     likes: Math.max(0, Number(r[P.LIKES]) || 0),
     status: String(r[P.STATUS] || 'Active') === 'Hidden' ? 'Hidden' : 'Active'
   };

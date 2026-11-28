@@ -24,16 +24,17 @@ Your Google Sheet database and Google Drive photo folder have already been creat
 ```text
 wedding-gallery/
 ├── index.html              # Mobile-first app shell (Welcome screen, Feed view, Modal & Toast roots)
-├── styles.css              # Warm brown palette (#FAF6F2, #6F4E37, #A68A64, #2C1E16), Playfair Display + Plus Jakarta Sans
-├── app.js                  # Frontend logic (compression, multi-photo upload, likes, comments, live sync, admin mode, demo mock)
+├── styles.css              # Warm brown palette (#FAF6F2, #6F4E37, #A68A64, #2C1E16), swipeable carousels, upload bar
+├── app.js                  # Swipeable multi-photo carousels, IndexedDB background upload queue, likes, comments, admin
+├── qr-cards.html           # Printable Table QR Code Card Studio (Aaron & Ram monogram + table QR generator + PDF print)
 ├── assets/
-│   ├── monogram.svg        # Full Aaron & Ram monogram (recolored to #6F4E37) for the Welcome screen
+│   ├── monogram.svg        # Full Aaron & Ram monogram (recolored to #6F4E37) for the Welcome screen & QR cards
 │   └── monogram-mark.svg   # A&R mark only (recolored to #6F4E37) for the sticky topbar & favicon
 ├── backend/
-│   ├── Code.gs             # Google Apps Script backend (Sheets DB + Drive uploads + LockService + CacheService)
+│   ├── Code.gs             # Google Apps Script backend (uploadMedia + createPost chunked carousels, Sheets DB, Drive)
 │   └── appsscript.json     # Apps Script manifest (Asia/Manila timezone, V8 runtime, OAuth scopes)
 └── tests/
-    └── gas-harness.js      # Node.js VM unit test suite for Code.gs
+    └── gas-harness.js      # Node.js VM unit test suite for Code.gs (24 assertions)
 ```
 
 ---
@@ -99,26 +100,31 @@ Because the frontend uses pure static files (`index.html`, `styles.css`, `app.js
 
 ---
 
-### Step 4 — Generate Table QR Codes
+### Step 4 — Generate & Print Table QR Code Cards (`qr-cards.html`)
 
-Append `?table=...` to your hosted URL when generating each table's QR code:
+Open **`qr-cards.html`** in your browser (or tap the **`🖨️ QR Cards`** button from the Admin Mode banner in the gallery):
 
-- Table 1: `https://your-wedding-gallery.example.com/?table=1` *(or `?table=Table%201`)*
-- Table 2: `https://your-wedding-gallery.example.com/?table=2`
-- VIP Table: `https://your-wedding-gallery.example.com/?table=VIP%20Table`
+1. Paste your hosted gallery URL into **Hosted Gallery URL** (e.g., `https://your-wedding-gallery.example.com/`).
+2. Set the number of **Numbered Tables (1 to N)** and any **Extra Custom Tables** (e.g., `Presidential Table, VIP 1, Family`).
+3. Choose **4 per page (Table Tent)** or **2 per page (5×7 Frame)**.
+4. Click **`🖨️ Print / Save as PDF`** (or click **`⬇ QR PNG`** on individual cards).
 
-When a guest scans the QR code:
-1. The app automatically normalizes `?table=3` → **`Table 3`** and saves it in `sessionStorage` and `localStorage`.
+Each card's QR code automatically encodes `?table=Table%201`, `?table=Table%202`, `?table=Presidential%20Table`, etc. When a guest scans their table's card:
+1. The app saves their table in `sessionStorage` and `localStorage`.
 2. A badge **`📍 You're at Table 3`** appears on the Welcome screen and in the top bar.
-3. Every photo they snap or upload is automatically tagged with `Table 3` without asking them.
+3. Every photo or carousel post they share is automatically tagged with their table in the feed (`"Sofia · Table 3"`) and in the `Table` column of your Google Sheet.
 
 ---
 
 ## Features & Moderation Guide
 
-- **Camera & Multi-Photo Upload:**
-  - **Camera** opens the native iOS/Android rear camera (`capture="environment"`), fixes EXIF orientation, compresses to max `1600px` width at `0.8` JPEG quality on an HTML5 `<canvas>`, and opens a preview + caption modal.
-  - **Upload** lets guests select up to **10 photos** at once from their gallery with a shared optional caption, uploading sequentially with a smooth progress bar and per-photo retry if venue Wi-Fi drops.
+- **Camera (1 Photo) & Gallery Multi-Photo Swipeable Carousel (2–10 Photos in 1 Post):**
+  - **Camera** captures 1 photo directly from the native iOS/Android camera (`capture="environment"`).
+  - **Upload** lets guests select **1 to 10 photos** from their gallery and groups them into **1 single swipeable carousel post** with horizontal touch swipe, a `1 / N` counter pill, bottom indicator dots, and desktop left/right chevron buttons.
+- **Slow Mobile Data Reliability (`IndexedDB` Background Queue):**
+  - Images are compressed on the phone to `1280px` max width at `0.72` JPEG quality (~120–160 KB per photo).
+  - As soon as a guest taps **Share**, the preview modal closes immediately and their post appears at the top of the feed with a live `"Sharing memory (1 of 3 photos)…"` progress bar.
+  - Each photo uploads in its own small HTTP request (`uploadMedia`) and then finalizes the single post (`createPost`). If mobile data drops mid-upload, completed photos are remembered in `IndexedDB` and remaining photos resume automatically when signal returns.
 - **Persistent Guest Identity:**
   - First time a guest taps Camera, Upload, or Comment, a clean modal asks for their name and remembers it in `localStorage`.
   - Guests sharing a phone can tap **`Posting as [Name] · Edit`** in the top bar anytime.

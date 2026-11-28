@@ -275,7 +275,52 @@ function runTests() {
   const syncAfterCommentHide = h.get({ action: 'sync', since: '0', cSince: '0' });
   assert(syncAfterCommentHide.data.hiddenComments.includes(c1.data.id));
 
-  console.log('ALL 18 BACKEND ASSERTIONS PASSED');
+  // 8. Chunked Carousel Upload (uploadMedia x3 + createPost -> 1 single post with 3 swipeable images)
+  const m1 = h.post({ action: 'uploadMedia', name: 'Sofia', table: 'Table 3', index: 1, total: 3, mime: 'image/jpeg', image: sampleB64 });
+  const m2 = h.post({ action: 'uploadMedia', name: 'Sofia', table: 'Table 3', index: 2, total: 3, mime: 'image/jpeg', image: sampleB64 });
+  const m3 = h.post({ action: 'uploadMedia', name: 'Sofia', table: 'Table 3', index: 3, total: 3, mime: 'image/jpeg', image: sampleB64 });
+  assert.strictEqual(m1.ok && m2.ok && m3.ok, true, 'All 3 media files uploaded to Drive');
+
+  const carouselPost = h.post({
+    action: 'createPost',
+    clientId: 'PcarouselTest123',
+    name: 'Sofia',
+    table: 'Table 3',
+    caption: '3 photos in 1 swipeable post!',
+    media: [
+      { fileId: m1.data.fileId, url: m1.data.url },
+      { fileId: m2.data.fileId, url: m2.data.url },
+      { fileId: m3.data.fileId, url: m3.data.url }
+    ]
+  });
+  assert.strictEqual(carouselPost.ok, true);
+  assert.strictEqual(carouselPost.data.id, 'PcarouselTest123');
+  assert.strictEqual(carouselPost.data.urls.length, 3, 'Single post contains all 3 URLs');
+  assert.strictEqual(carouselPost.data.fileIds.length, 3, 'Single post contains all 3 Drive FileIDs');
+
+  // Idempotency check: retrying createPost with the same clientId does NOT duplicate the row
+  const rowCountBeforeRetry = h.sheets.get('Posts').getLastRow();
+  const retryPost = h.post({
+    action: 'createPost',
+    clientId: 'PcarouselTest123',
+    name: 'Sofia',
+    table: 'Table 3',
+    caption: '3 photos in 1 swipeable post!',
+    media: [
+      { fileId: m1.data.fileId, url: m1.data.url },
+      { fileId: m2.data.fileId, url: m2.data.url },
+      { fileId: m3.data.fileId, url: m3.data.url }
+    ]
+  });
+  assert.strictEqual(retryPost.ok, true);
+  assert.strictEqual(h.sheets.get('Posts').getLastRow(), rowCountBeforeRetry, 'Retry is idempotent (no duplicate row)');
+
+  const feedWithCarousel = h.get({ action: 'feed', limit: '5' });
+  const topPost = feedWithCarousel.data.posts[0];
+  assert.strictEqual(topPost.id, 'PcarouselTest123');
+  assert.strictEqual(topPost.urls.length, 3);
+
+  console.log('ALL 24 BACKEND ASSERTIONS PASSED');
 }
 
 runTests();

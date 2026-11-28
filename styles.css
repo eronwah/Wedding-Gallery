@@ -262,15 +262,16 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   margin: 12px 16px 0;
-  padding: 8px 8px 8px 16px;
+  padding: 8px 8px 8px 14px;
   border-radius: var(--pill);
   background: var(--tan-soft);
   color: var(--brown-dark);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
 }
+.admin-banner-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 16px 16px 4px; }
 
@@ -337,7 +338,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   aspect-ratio: 4 / 5;
   max-height: 600px;
   overflow: hidden;
-  touch-action: manipulation;
+  touch-action: pan-y pinch-zoom;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -348,7 +349,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transition: opacity .6s var(--ease);
+  transition: opacity .5s var(--ease);
   -webkit-user-drag: none;
 }
 .post-media img.loaded { opacity: 1; }
@@ -360,6 +361,137 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   color: var(--muted);
   font-size: 13px;
 }
+
+/* ---------- Swipeable Multi-Photo Carousel ---------- */
+.carousel-track {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.carousel-track::-webkit-scrollbar { display: none; }
+.carousel-slide {
+  position: relative;
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  overflow: hidden;
+}
+.carousel-badge {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 4;
+  padding: 4px 11px;
+  border-radius: var(--pill);
+  background: rgba(44, 30, 22, .68);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .03em;
+  pointer-events: none;
+}
+.carousel-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 4;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--pill);
+  background: rgba(44, 30, 22, .38);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.carousel-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--pill);
+  background: rgba(255, 255, 255, .52);
+  transition: width .22s var(--ease), background-color .22s var(--ease);
+}
+.carousel-dot.is-active {
+  width: 16px;
+  background: #fff;
+}
+.carousel-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 4;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid rgba(255, 255, 255, .45);
+  border-radius: var(--pill);
+  background: rgba(44, 30, 22, .52);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  opacity: .9;
+  transition: opacity .2s, transform .15s, background .2s;
+}
+.carousel-nav:hover { background: rgba(44, 30, 22, .78); opacity: 1; }
+.carousel-nav:active { transform: translateY(-50%) scale(.93); }
+.carousel-nav.prev { left: 10px; }
+.carousel-nav.next { right: 10px; }
+.carousel-nav svg { width: 18px; height: 18px; stroke-width: 2.2; }
+.carousel-nav[hidden] { display: none !important; }
+
+/* ---------- Optimistic Background Upload Banner ---------- */
+.post-upload-bar {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+  background: #F6EFE7;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--brown-dark);
+}
+.post-upload-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.post-upload-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+.post-upload-status .spinner { width: 14px; height: 14px; border-width: 2px; }
+.post-upload-track {
+  height: 5px;
+  border-radius: var(--pill);
+  background: var(--line);
+  overflow: hidden;
+}
+.post-upload-fill {
+  display: block;
+  height: 100%;
+  width: 8%;
+  border-radius: var(--pill);
+  background: linear-gradient(90deg, var(--tan), var(--brown));
+  transition: width .28s var(--ease);
+}
+.post-upload-bar.is-error { background: #FDF2F0; color: var(--danger); }
 
 .burst {
   position: absolute;
@@ -555,34 +687,60 @@ textarea.field { min-height: 52px; border-radius: 22px; resize: none; line-heigh
 .field-hint { margin: 6px 4px 0; font-size: 12px; color: var(--muted); text-align: right; }
 .field-error { margin: 8px 4px 0; color: var(--danger); font-size: 13px; text-align: center; min-height: 1em; }
 
-.preview-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 14px; }
+.preview-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 14px; }
 .preview-grid.single { grid-template-columns: 1fr; }
 .preview-grid .thumb {
   position: relative;
   aspect-ratio: 1;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   background: var(--line-soft);
+  border: 1px solid var(--line);
 }
-.preview-grid.single .thumb { aspect-ratio: auto; max-height: 46vh; }
+.preview-grid.single .thumb { aspect-ratio: auto; max-height: 44vh; }
 .preview-grid .thumb img { width: 100%; height: 100%; object-fit: cover; }
-.preview-grid.single .thumb img { object-fit: contain; max-height: 46vh; margin: 0 auto; }
-.thumb .state {
+.preview-grid.single .thumb img { object-fit: contain; max-height: 44vh; margin: 0 auto; }
+.thumb-badge {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  padding: 2px 8px;
+  border-radius: var(--pill);
+  background: rgba(44, 30, 22, .68);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.thumb-remove {
   position: absolute;
   right: 6px;
-  bottom: 6px;
+  top: 6px;
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
+  border: 0;
   border-radius: var(--pill);
-  background: rgba(255, 255, 255, .92);
-  font-size: 13px;
-  font-weight: 700;
+  background: rgba(44, 30, 22, .72);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
 }
-.thumb.done .state { color: #3E7B4F; }
-.thumb.fail .state { color: var(--danger); }
-.thumb.busy::after { content: ""; position: absolute; inset: 0; background: rgba(255, 255, 255, .45); }
+.thumb-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  aspect-ratio: 1;
+  border: 1.5px dashed var(--tan);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--brown);
+  font-size: 12px;
+  font-weight: 600;
+}
+.thumb-add:hover { background: #F4ECE2; }
 
 .tag-line { margin: 10px 2px 0; font-size: 12.5px; color: var(--muted); text-align: center; }
 
